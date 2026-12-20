@@ -7,6 +7,7 @@
         <nav aria-label="Sections du centre de sécurité" class="security-nav">
             <a href="#security-overview">Activité</a>
             <a href="#traffic-panel">Trafic & Débit</a>
+            <a href="#sensor-panel">Capteurs NDR</a>
             <a href="#incident-panel">Incidents</a>
             <a href="#audit-journal">Journal</a>
         </nav>
@@ -40,6 +41,33 @@
             <p id="traffic-reason" class="traffic-reason" role="status">Chargement de l’analyse du trafic…</p>
             <div id="traffic-graph" class="traffic-graph" aria-label="Graphique de synthèse du trafic et du débit sur 24 heures"></div>
             <div id="traffic-legend" class="traffic-legend"></div>
+        </div>
+    </section>
+
+    <section class="panel soc-panel" id="sensor-panel" aria-labelledby="sensor-heading">
+        <div class="panel-header">
+            <div>
+                <h2 id="sensor-heading">Capteurs réseau &amp; ML (NDR)</h2>
+                <p>Intégration en lecture seule de DARKTRACE-LAB (PortScan, HTTP Flood, RandomForest &amp; IsolationForest) corrélée à l’authentification.</p>
+            </div>
+            <div class="button-row sensor-actions">
+                <button type="button" class="button secondary" id="sync-darktrace" hidden>Synchroniser DARKTRACE-LAB</button>
+                <button type="button" class="button secondary" id="run-darktrace-ml" hidden>Analyser (Arbres ML)</button>
+                <button type="button" class="button secondary" id="import-sensor-json" hidden>Importer JSON</button>
+                <input type="file" id="sensor-json-file" accept=".json,application/json" hidden />
+                <button type="button" class="button secondary" id="refresh-sensors">Actualiser</button>
+            </div>
+        </div>
+        <div class="panel-body">
+            <div id="sensor-indicators" class="security-indicators" aria-live="polite"></div>
+            <div id="darktrace-lab-meta" class="sensor-lab-meta" hidden></div>
+            <p id="sensor-status" role="status">Chargement des alertes de capteurs…</p>
+            <div class="table-wrap" id="sensor-table-wrap" hidden>
+                <table>
+                    <thead><tr><th>Source · Détecteur</th><th>IP source</th><th>Gravité</th><th>Synthèse &amp; corrélation</th><th>Détecté (UTC)</th><th>Détail</th></tr></thead>
+                    <tbody id="sensor-rows"></tbody>
+                </table>
+            </div>
         </div>
     </section>
 

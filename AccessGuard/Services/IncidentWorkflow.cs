@@ -15,13 +15,13 @@ public sealed class IncidentWorkflow(AppDbContext db, AuditService audit)
     public async Task<Queue> GetQueueAsync(string? status, string? severity, string? search, int page)
     {
         var latest = db.IncidentReviews.GroupBy(r => r.AlertId).Select(g => g.Max(r => r.Id));
-        var queue = from alert in AuditIncidents.Alerts(db)
+        var queue = from alert in AuditIncidents.AllSocAlerts(db)
                     join current in db.IncidentReviews.AsNoTracking().Where(r => latest.Contains(r.Id))
                         on alert.Id equals current.AlertId into reviews
                     from review in reviews.DefaultIfEmpty()
                     select new
                     {
-                        alert.Id, alert.Time, alert.SearchText,
+                        alert.Id, alert.Time, alert.SearchText, alert.Resource, alert.Actor,
                         Target = alert.Action == DistributedAlertAction ? alert.Actor : alert.Ip,
                         alert.Action,
                         Status = review == null ? "nouveau" : review.Status,
@@ -42,7 +42,8 @@ public sealed class IncidentWorkflow(AppDbContext db, AuditService audit)
         var result = await queue.OrderByDescending(x => x.Id).Skip((page - 1) * PageSize).Take(PageSize).ToListAsync();
         return new Queue(total, page, pages, result.Select(x => new QueueItem(x.Id, AsUtc(x.Time), x.Target,
             AuditIncidents.Reason(x.Action),
-            x.Status, x.Severity, x.Owner)).ToArray());
+            x.Status, x.Severity, x.Owner,
+            x.Resource == ExternalSensorService.SensorResource ? x.Actor : "AccessGuard")).ToArray());
     }
 
     public async Task<Review> GetReviewAsync(long id, bool highSeverity, string? userId, bool canManage)
@@ -62,7 +63,7 @@ public sealed class IncidentWorkflow(AppDbContext db, AuditService audit)
 
         // SQLite serializes writers. Check the revision after acquiring its write transaction.
         await using var transaction = await db.Database.BeginTransactionAsync();
-        var alert = await AuditIncidents.Alerts(db).SingleOrDefaultAsync(e => e.Id == id);
+        var alert = await AuditIncidents.AllSocAlerts(db).SingleOrDefaultAsync(e => e.Id == id);
         if (alert is null) return ReviewResult.Missing;
         var previous = await db.IncidentReviews.AsNoTracking().Where(r => r.AlertId == id)
             .OrderByDescending(r => r.Id).FirstOrDefaultAsync();
@@ -99,7 +100,7 @@ public sealed class IncidentWorkflow(AppDbContext db, AuditService audit)
 
     public enum ReviewResult { Saved, Invalid, Missing, Conflict, NoteRequired, Unchanged }
     public sealed record Queue(int Total, int Page, int Pages, QueueItem[] Items);
-    public sealed record QueueItem(long Id, DateTimeOffset Time, string Target, string Reason, string Status, string Severity, string? Owner);
+    public sealed record QueueItem(long Id, DateTimeOffset Time, string Target, string Reason, string Status, string Severity, string? Owner, string Source = "AccessGuard");
     public sealed record Review(long Version, string Status, string Severity, string? Owner, bool IsMine, bool CanManage, Activity[] History);
     public sealed record Activity(DateTimeOffset Time, string Actor, string Status, string Severity, string? Owner, string Note);
 }

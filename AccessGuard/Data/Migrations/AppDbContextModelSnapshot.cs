@@ -142,6 +142,38 @@ namespace AccessGuard.Data.Migrations
                     b.ToTable("AuditEvents");
                 });
 
+            modelBuilder.Entity("AccessGuard.Data.ExternalAlert", b =>
+                {
+                    b.Property<long>("Id").ValueGeneratedOnAdd().HasColumnType("INTEGER");
+                    b.Property<long>("AuditEventId").HasColumnType("INTEGER");
+                    b.Property<string>("Source").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("ExternalIncidentId").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("Detector").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("Severity").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("SourceIp").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("DestinationIp").IsRequired().HasColumnType("TEXT");
+                    b.Property<DateTime>("FirstSeenUtc").HasColumnType("TEXT");
+                    b.Property<DateTime>("LastSeenUtc").HasColumnType("TEXT");
+                    b.Property<DateTime>("IngestedAtUtc").HasColumnType("TEXT");
+                    b.Property<int>("AlertCount").HasColumnType("INTEGER");
+                    b.Property<int?>("MaxRequestsPerWindow").HasColumnType("INTEGER");
+                    b.Property<int?>("MaxDistinctPortsPerWindow").HasColumnType("INTEGER");
+                    b.Property<double?>("Confidence").HasColumnType("REAL");
+                    b.Property<string>("Summary").IsRequired().HasColumnType("TEXT");
+                    b.Property<string>("DeduplicationKey").IsRequired().HasColumnType("TEXT");
+                    b.HasKey("Id");
+                    b.HasIndex("AuditEventId").IsUnique();
+                    b.HasIndex("SourceIp");
+                    b.HasIndex("DeduplicationKey").IsUnique();
+                    b.ToTable("ExternalAlerts");
+                });
+
+            modelBuilder.Entity("AccessGuard.Data.ExternalAlert", b =>
+                {
+                    b.HasOne("AccessGuard.Data.AuditEvent", null).WithMany().HasForeignKey("AuditEventId")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+
             modelBuilder.Entity("AccessGuard.Data.IncidentReview", b =>
                 {
                     b.Property<long>("Id").ValueGeneratedOnAdd().HasColumnType("INTEGER");

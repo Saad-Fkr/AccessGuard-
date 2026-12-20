@@ -41,6 +41,8 @@ builder.Services.AddSingleton<PartnerGateway>();
 builder.Services.AddSingleton<TrafficRegulator>();
 builder.Services.AddHostedService<TrafficAnalyzerHostedService>();
 builder.Services.AddScoped<BruteForceProtection>();
+builder.Services.AddScoped<ExternalSensorService>();
+builder.Services.AddScoped<DarktraceLabConnector>();
 builder.Services.AddScoped<AuditIncidents>();
 builder.Services.AddScoped<IncidentWorkflow>();
 builder.Services.AddScoped<ISecurityAnalytics>(services =>
@@ -49,6 +51,9 @@ builder.Services.AddScoped<ISecurityAnalytics>(services =>
         services.GetRequiredService<IAuthorizationService>(),
         services.GetRequiredService<IHttpContextAccessor>()));
 builder.Services.AddOptions<ProxyOptions>().BindConfiguration("AccessGuard:Proxy");
+builder.Services.AddOptions<ExternalSensorOptions>().BindConfiguration("AccessGuard:ExternalSensors")
+    .Validate(o => o.MaxBatchSize is > 0 and <= 500 && o.CorrelationLookbackHours > 0 && o.MlTimeoutSeconds is >= 5 and <= 300, "Les paramètres de capteurs externes sont invalides.")
+    .ValidateOnStart();
 builder.Services.AddOptions<BruteForceOptions>().BindConfiguration("AccessGuard:BruteForce")
     .Validate(o=>o.MaxFailures>0&&o.WindowSeconds>0&&o.BlockSeconds>0,"Les seuils et durées de protection doivent être positifs.")
     .Validate(o=>o.DistributedMinIps>=2&&o.DistributedMaxFailures>=o.DistributedMinIps,"La détection distribuée doit couvrir au moins deux IP et autant d’échecs que d’IP.")

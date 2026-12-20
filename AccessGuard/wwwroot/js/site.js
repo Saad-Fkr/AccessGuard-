@@ -167,7 +167,12 @@
         const queue = await api(`/api/audit/queue?${params}`);
         if(sequence!==queueRequest)return;
         currentPage = queue.page;
-        recent.innerHTML = queue.items.length ? queue.items.map(item => `<tr><td><strong>${esc(item.reason)}</strong><small class="security-table-meta">${date(item.time)}</small></td><td class="mono ip-cell">${formatTarget(item.target)}</td><td>${incidentSeverityBadge(item.severity)}</td><td>${incidentStatusBadge(item.status)}</td><td>${esc(item.owner||'Sans responsable')}</td><td>${detailsButton(item.id)}</td></tr>`).join('') : '<tr><td colspan="6" class="empty">Aucun incident pour ces filtres.</td></tr>';
+        recent.innerHTML = queue.items.length ? queue.items.map(item => {
+          const sourceBadge = item.source && item.source !== 'AccessGuard'
+            ? badge(item.source, 'sensor')
+            : badge('AccessGuard', 'neutral');
+          return `<tr><td><strong>${esc(item.reason)}</strong><small class="security-table-meta">${sourceBadge} <span>${date(item.time)}</span></small></td><td class="mono ip-cell">${formatTarget(item.target)}</td><td>${incidentSeverityBadge(item.severity)}</td><td>${incidentStatusBadge(item.status)}</td><td>${esc(item.owner||'Sans responsable')}</td><td>${detailsButton(item.id)}</td></tr>`;
+        }).join('') : '<tr><td colspan="6" class="empty">Aucun incident pour ces filtres.</td></tr>';
         queueStatus.textContent = `${queue.total} incident(s) · Page ${queue.page} sur ${queue.pages}`;
         previous.disabled = queue.page<=1;
         next.disabled = queue.page>=queue.pages;
@@ -185,12 +190,33 @@
       detail.innerHTML = '<p role="status">Chargement du détail…</p>';
       if(!dialog.open)dialog.showModal();
       try{
-        const {incident,total,ips,accounts,attempts,review} = await api(`/api/audit/incidents/${path}`);
+        const {incident,total,ips,accounts,attempts,review,external,correlatedExternal} = await api(`/api/audit/incidents/${path}`);
         if(sequence!==detailRequest || !dialog.open)return;
         const targets = accounts.map(esc).join(', ') || 'Aucun compte identifié';
         const addresses = ips.map(ip => esc(formatIpText(ip))).join(', ') || 'Aucune IP enregistrée';
         const count = total > attempts.length ? `${attempts.length} sur ${total} tentatives` : `${total} tentative(s)`;
-        detail.innerHTML = `<h3>${esc(incident.reason)}</h3><p>${esc(formatTargetText(incident.target))} · ${date(incident.time)} UTC</p><dl class="incident-facts"><div><dt>Comptes identifiés</dt><dd>${targets}</dd></div><div><dt>IP observées</dt><dd>${addresses}</dd></div></dl>${incidentReview(review)}<h3>Tentatives dans le journal</h3><p>${count}</p>${auditTable(attempts)}`;
+        let sensorBlock = '';
+        if(external){
+          const metrics = [];
+          if(external.maxDistinctPortsPerWindow !== null)metrics.push(`<div><dt>Ports distincts</dt><dd>${esc(external.maxDistinctPortsPerWindow)}</dd></div>`);
+          if(external.maxRequestsPerWindow !== null)metrics.push(`<div><dt>Requêtes max / fenêtre</dt><dd>${esc(external.maxRequestsPerWindow)}</dd></div>`);
+          if(external.confidence !== null)metrics.push(`<div><dt>Score ML</dt><dd>${(external.confidence*100).toFixed(1)} %</dd></div>`);
+          const corrHtml = total > 0
+            ? `<div class="sensor-correlation is-hit"><strong>Corrélation multi-couches détectée</strong> : ${total} tentative(s) d’authentification observée(s) sur cette IP dans AccessGuard.</div>`
+            : `<div class="sensor-correlation">Aucune activité d’authentification AccessGuard enregistrée pour cette IP sur la période.</div>`;
+          sensorBlock = `<section class="sensor-detail"><h3>Télémétrie capteur NDR</h3>${corrHtml}<dl class="incident-facts"><div><dt>Source</dt><dd>${badge(external.source,'sensor')}</dd></div><div><dt>ID externe</dt><dd class="mono">${esc(external.externalIncidentId||'—')}</dd></div><div><dt>Détecteur</dt><dd>${esc(external.detector)}</dd></div><div><dt>IP destination</dt><dd class="mono">${esc(external.destinationIp||'—')}</dd></div><div><dt>Fenêtre observée (UTC)</dt><dd>${date(external.firstSeenUtc)} → ${date(external.lastSeenUtc)}</dd></div><div><dt>Alertes regroupées</dt><dd>${esc(external.alertCount)}</dd></div>${metrics.join('')}<div><dt>Synthèse</dt><dd>${esc(external.summary||'—')}</dd></div></dl></section>`;
+        } else if(correlatedExternal && correlatedExternal.length){
+          const items = correlatedExternal.map(item => `<li><div><strong>${badge(item.source,'sensor')} ${esc(item.detector)}</strong><small class="sensor-meta">${esc(item.externalIncidentId||'')} · ${esc(formatIpText(item.sourceIp))} · ${date(item.lastSeenUtc)} UTC</small><p>${esc(item.summary||'')}</p></div><button type="button" class="text-button" data-incident-path="${esc(item.auditEventId)}">Voir le détail</button></li>`).join('');
+          sensorBlock = `<section class="sensor-correlation is-hit"><h3>Corrélation NDR détectée (${correlatedExternal.length})</h3><ul class="sensor-corr-list">${items}</ul></section>`;
+        }
+        const attemptsTitle = external ? 'Activité d’authentification corrélée (AccessGuard)' : 'Tentatives dans le journal';
+        const subtitle = external
+          ? `${esc(formatTargetText(incident.target))} · Ingéré dans AccessGuard le ${date(incident.time)} UTC`
+          : `${esc(formatTargetText(incident.target))} · ${date(incident.time)} UTC`;
+        const accountsLabel = external ? 'Comptes identifiés (AccessGuard)' : 'Comptes identifiés';
+        const ipsLabel = external ? 'IP observées (AccessGuard)' : 'IP observées';
+        detail.innerHTML = `<h3>${esc(incident.reason)}</h3><p>${subtitle}</p>${sensorBlock}<dl class="incident-facts"><div><dt>${accountsLabel}</dt><dd>${targets}</dd></div><div><dt>${ipsLabel}</dt><dd>${addresses}</dd></div></dl>${incidentReview(review)}<h3>${attemptsTitle}</h3><p>${count}</p>${auditTable(attempts)}`;
+        detail.querySelectorAll('[data-incident-path]').forEach(btn => btn.addEventListener('click', () => openDetail(btn.dataset.incidentPath)));
         document.getElementById('incident-review-form')?.addEventListener('submit', async event => {
           event.preventDefault();
           const form = event.currentTarget;
@@ -224,6 +250,138 @@
     refreshButton.addEventListener('click', refresh);
     setInterval(updateCountdowns, 1000);
     refresh();
+    return { openDetail, refresh };
+  }
+
+  function bindExternalSensors(openDetail, refreshIncidents){
+    const indicators = document.getElementById('sensor-indicators');
+    const labMeta = document.getElementById('darktrace-lab-meta');
+    const status = document.getElementById('sensor-status');
+    const wrap = document.getElementById('sensor-table-wrap');
+    const rows = document.getElementById('sensor-rows');
+    const refreshButton = document.getElementById('refresh-sensors');
+    const syncButton = document.getElementById('sync-darktrace');
+    const mlButton = document.getElementById('run-darktrace-ml');
+    const importButton = document.getElementById('import-sensor-json');
+    const fileInput = document.getElementById('sensor-json-file');
+    if(!indicators||!rows||!refreshButton)return;
+
+    const isAdmin = db.profile?.role === 'Administrateur';
+    if(isAdmin){
+      if(syncButton)syncButton.hidden = false;
+      if(mlButton)mlButton.hidden = false;
+      if(importButton)importButton.hidden = false;
+    }
+
+    async function loadSensors(){
+      refreshButton.disabled = true;
+      status.textContent = 'Chargement des alertes de capteurs…';
+      try{
+        const data = await api('/api/soc/external-alerts/summary');
+        const lab = data.darktraceLab;
+        const stat = (label,value,detail) => `<div class="security-stat"><span>${label}</span><strong>${value}</strong><small>${detail}</small></div>`;
+        const connLabel = data.enabled ? 'Actif' : 'Désactivé';
+        const connDetail = data.sources.length ? `${data.sources.length} source(s) · ${esc(data.sources[0].source)}` : (lab?.available ? 'DARKTRACE-LAB détecté' : 'En attente de DARKTRACE-LAB');
+        const detLabel = data.detectors.length ? data.detectors.map(d => d.detector).slice(0,3).join(', ') : 'Aucun';
+        indicators.innerHTML = stat('Connecteur NDR', connLabel, connDetail)
+          + stat('Alertes NDR ingérées', data.totalAlerts, 'Journal immuable')
+          + stat('Corrélations multi-couches', data.correlatedCount, 'IP partagée avec l’auth')
+          + stat('Détecteurs actifs', data.detectors.length, esc(detLabel));
+
+        if(labMeta){
+          if(lab?.available){
+            const modelBadges = lab.modelsDetected?.length
+              ? lab.modelsDetected.map(m => badge(m, 'neutral')).join(' ')
+              : '<span>Aucun modèle .pkl détecté</span>';
+            const syncDate = lab.incidentsLastModifiedUtc ? ` · incidents.json mis à jour le ${date(lab.incidentsLastModifiedUtc)} UTC` : '';
+            labMeta.innerHTML = `<strong>DARKTRACE-LAB (lecture seule)</strong>${syncDate}<div class="sensor-models">${modelBadges}</div>`;
+            labMeta.hidden = false;
+          } else if(lab?.configured){
+            labMeta.innerHTML = '<strong>DARKTRACE-LAB</strong> : répertoire introuvable (vérifiez <code>DarktraceLabPath</code>).';
+            labMeta.hidden = false;
+          } else {
+            labMeta.hidden = true;
+          }
+        }
+
+        if(isAdmin){
+          if(syncButton){
+            syncButton.disabled = !lab?.incidentsFileFound;
+            syncButton.title = lab?.incidentsFileFound ? 'Lire alerts/incidents.json en lecture seule' : 'Fichier alerts/incidents.json introuvable';
+          }
+          if(mlButton){
+            mlButton.disabled = !lab?.mlReady;
+            mlButton.title = lab?.mlReady ? 'Exécuter RandomForest et IsolationForest en lecture seule' : 'Modèles .pkl ou environnement Python introuvables';
+          }
+        }
+
+        if(!data.recent.length){
+          wrap.hidden = true;
+          status.textContent = lab?.incidentsFileFound
+            ? 'Aucune alerte ingérée. Cliquez sur « Synchroniser DARKTRACE-LAB » ou « Analyser (Arbres ML) ».'
+            : (data.enabled
+              ? 'Aucune alerte externe reçue. Importez un fichier incidents.json ou poussez vers POST /api/soc/external-alerts.'
+              : 'Connecteur API désactivé : configurez AccessGuard:ExternalSensors:ApiKey ou importez un fichier JSON.');
+          return;
+        }
+        status.textContent = '';
+        wrap.hidden = false;
+        rows.innerHTML = data.recent.map(item => {
+          const corr = item.correlatedAuthFailures > 0
+            ? badge(`Corrélé AccessGuard · ${item.correlatedAuthFailures} échec(s)`, 'danger')
+            : badge('Hors ligne (PCAP/CSV)', 'neutral');
+          return `<tr><td><strong>${esc(item.detector)}</strong><small class="security-table-meta">${badge(item.source,'sensor')} ${esc(item.externalIncidentId||'')}</small></td><td class="mono ip-cell">${formatIpHtml(item.sourceIp)}</td><td>${incidentSeverityBadge(item.severity)}</td><td>${esc(item.summary||'—')}<small class="security-table-meta">${corr}</small></td><td class="timestamp">${date(item.lastSeenUtc)}</td><td><button type="button" class="text-button" data-sensor-incident="${esc(item.auditEventId)}">Voir le détail</button></td></tr>`;
+        }).join('');
+      }catch(error){
+        wrap.hidden = true;
+        status.textContent = statusMessage(error);
+      }finally{
+        refreshButton.disabled = false;
+      }
+    }
+
+    async function runSensorAction(button, label, action){
+      if(!button)return;
+      const original = button.textContent;
+      button.disabled = true;
+      button.textContent = label;
+      try{
+        const res = await action();
+        toast(res.message || 'Opération terminée.');
+        await loadSensors();
+        if(refreshIncidents)await refreshIncidents();
+      }catch(error){
+        status.textContent = statusMessage(error);
+        toast(statusMessage(error));
+      }finally{
+        button.textContent = original;
+        button.disabled = false;
+      }
+    }
+
+    syncButton?.addEventListener('click', () =>
+      runSensorAction(syncButton, 'Synchronisation…', () => api('/api/soc/external-alerts/sync', 'POST', {})));
+    mlButton?.addEventListener('click', () =>
+      runSensorAction(mlButton, 'Analyse ML…', () => api('/api/soc/external-alerts/run-ml?sampleSize=2000', 'POST', {})));
+    importButton?.addEventListener('click', () => fileInput?.click());
+    fileInput?.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = '';
+      if(!file)return;
+      try{
+        const parsed = JSON.parse(await file.text());
+        await runSensorAction(importButton, 'Import…', () => api('/api/soc/external-alerts/import', 'POST', parsed));
+      }catch(error){
+        status.textContent = error instanceof SyntaxError ? 'Fichier JSON invalide.' : statusMessage(error);
+      }
+    });
+
+    rows.addEventListener('click', event => {
+      const btn = event.target.closest('[data-sensor-incident]');
+      if(btn && openDetail)openDetail(btn.dataset.sensorIncident);
+    });
+    refreshButton.addEventListener('click', loadSensors);
+    loadSensors();
   }
 
   async function loadSecurityOverview(){
@@ -450,7 +608,8 @@
     };
     exportButton.hidden = !can('audit.export');
     exportButton.onclick = () => {location.assign('/api/audit/export?'+auditParams());};
-    bindIncidents();
+    const incidentsApi = bindIncidents();
+    bindExternalSensors(incidentsApi?.openDetail, incidentsApi?.refresh);
     bindTrafficRegulator();
     loadSecurityOverview();
     refresh();

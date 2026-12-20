@@ -15,4 +15,8 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="Tools\darktrace_ml_bridge.py" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

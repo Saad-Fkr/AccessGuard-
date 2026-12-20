@@ -35,10 +35,30 @@ public class IncidentReview {
     public string? Owner { get; set; }
     public string Note { get; set; } = "";
 }
+public class ExternalAlert {
+    public long Id { get; set; }
+    public long AuditEventId { get; set; }
+    public string Source { get; set; } = "DARKTRACE-LAB";
+    public string ExternalIncidentId { get; set; } = "";
+    public string Detector { get; set; } = "";
+    public string Severity { get; set; } = "elevee";
+    public string SourceIp { get; set; } = "";
+    public string DestinationIp { get; set; } = "";
+    public DateTime FirstSeenUtc { get; set; }
+    public DateTime LastSeenUtc { get; set; }
+    public DateTime IngestedAtUtc { get; set; } = DateTime.UtcNow;
+    public int AlertCount { get; set; } = 1;
+    public int? MaxRequestsPerWindow { get; set; }
+    public int? MaxDistinctPortsPerWindow { get; set; }
+    public double? Confidence { get; set; }
+    public string Summary { get; set; } = "";
+    public string DeduplicationKey { get; set; } = "";
+}
 public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbContext<AppUser>(options) {
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<IncidentReview> IncidentReviews => Set<IncidentReview>();
+    public DbSet<ExternalAlert> ExternalAlerts => Set<ExternalAlert>();
     protected override void OnModelCreating(ModelBuilder b) {
         base.OnModelCreating(b);
         b.Entity<AppUser>().Property(x=>x.FullName).HasMaxLength(80);
@@ -47,9 +67,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbCo
         b.Entity<AuditEvent>().HasIndex(x=>x.ActorId);
         b.Entity<IncidentReview>().HasIndex(x=>new{x.AlertId,x.Id});
         b.Entity<IncidentReview>().HasOne<AuditEvent>().WithMany().HasForeignKey(x=>x.AlertId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<ExternalAlert>().HasIndex(x=>x.AuditEventId).IsUnique();
+        b.Entity<ExternalAlert>().HasIndex(x=>x.SourceIp);
+        b.Entity<ExternalAlert>().HasIndex(x=>x.DeduplicationKey).IsUnique();
+        b.Entity<ExternalAlert>().HasOne<AuditEvent>().WithMany().HasForeignKey(x=>x.AuditEventId).OnDelete(DeleteBehavior.Restrict);
     }
     public override Task<int> SaveChangesAsync(CancellationToken token=default) {
-        if(ChangeTracker.Entries().Any(e=>(e.Entity is AuditEvent or IncidentReview) && (e.State is EntityState.Modified or EntityState.Deleted)))
+        if(ChangeTracker.Entries().Any(e=>(e.Entity is AuditEvent or IncidentReview or ExternalAlert) && (e.State is EntityState.Modified or EntityState.Deleted)))
             throw new InvalidOperationException("Le journal est en ajout seul.");
         foreach(var e in ChangeTracker.Entries<AuditEvent>().Where(e=>e.State==EntityState.Added)) e.Entity.SearchText=AccessGuard.Security.SearchText.Normalize(e.Entity.Actor+" "+e.Entity.Action+" "+e.Entity.Resource);
         return base.SaveChangesAsync(token);

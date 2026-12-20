@@ -2,7 +2,7 @@
 
 **AccessGuard** est une plateforme complète de gestion des identités et des accès (**IAM**), une passerelle d’authentification fédérée (**SSO PKCE**) et une console d’opérations de sécurité (**SOC**), développée en **ASP.NET Core (.NET 10)**, **Entity Framework Core** et **SQLite**.
 
-Conçue avec une approche *Defense-in-Depth*, l’application combine contrôle d’accès granulaire côté serveur (RBAC), authentification forte TOTP chiffrée au repos, défense active contre les attaques par force brute, régulation adaptative de débit selon les pics horaires de trafic, résolution sécurisée des IP clientes derrière reverse proxy / Cloudflare Tunnel, et journalisation d’audit en ajout seul.
+Conçue avec une approche *Defense-in-Depth*, l’application combine contrôle d’accès granulaire côté serveur (RBAC), authentification forte TOTP chiffrée au repos, défense active contre les attaques par force brute, régulation adaptative de débit selon les pics horaires de trafic, résolution sécurisée des IP clientes derrière reverse proxy / Cloudflare Tunnel, journalisation d’audit en ajout seul, ainsi qu’un **connecteur NDR/ML découplé en lecture seule** vers **DARKTRACE-LAB** (arbres de décision `RandomForest` / `IsolationForest` et corrélation multi-couches par IP).
 
 ---
 
@@ -25,16 +25,17 @@ Conçue avec une approche *Defense-in-Depth*, l’application combine contrôle 
 AccesGuard/
 ├── AccessGuard.slnx                 # Solution .NET 10 (AccessGuard, SiteX, TrafficAnalyzer)
 ├── AccessGuard/                     # Application Web IAM, passerelle SSO et console SOC
-│   ├── Controllers/                 # AuthController, AccountApiController, WorkspaceController, PartnerController, PortalController, HomeController
+│   ├── Controllers/                 # AuthController, AccountApiController, WorkspaceController, PartnerController, ExternalSensorController, PortalController, HomeController
 │   ├── Data/                        # AppDbContext, AppDbFactory, migrations EF Core
 │   ├── Models/                      # Modèles de requêtes et vues d’erreur
 │   ├── Security/                    # Permissions (RBAC), ProtectedUserStore, ClientIpMiddleware, SearchText
-│   ├── Services/                    # AuditService, BruteForceProtection, AuditIncidents, IncidentWorkflow, TrafficRegulator, PartnerGateway, SecurityAnalytics
+│   ├── Services/                    # AuditService, BruteForceProtection, AuditIncidents, IncidentWorkflow, TrafficRegulator, PartnerGateway, SecurityAnalytics, ExternalSensorService, DarktraceLabConnector
+│   ├── Tools/                       # Pont Python en lecture seule pour les modèles ML DARKTRACE-LAB (darktrace_ml_bridge.py)
 │   ├── Views/                       # Vues Razor (Portal, Partner, Home, Shared/_Layout)
 │   └── wwwroot/                     # Assets statiques (logo, CSS, JS, polices IBM Plex, qrcode.min.js)
 ├── SiteX/                           # Client partenaire local de démonstration (flux PKCE sur http://127.0.0.1:5292)
 ├── TrafficAnalyzer/                 # Outil CLI autonome d’analyse du trafic horaire et de vérification
-└── tests/                           # Suite de tests d’intégration Playwright/Node (backend.cjs, brute-force.cjs) & PartnerFlow (.NET)
+└── tests/                           # Suite de tests d’intégration Playwright/Node (backend.cjs, brute-force.cjs, external-sensor.cjs, demo-darktrace.cjs) & PartnerFlow (.NET)
 ```
 
 ### Pipeline de sécurité HTTP
@@ -105,6 +106,22 @@ flowchart LR
   - Vérification par preuve PKCE (`challenge = base64url(SHA256(verifier))`), paramètre `state` aléatoire, codes d’autorisation en mémoire valables `60` secondes à usage unique, et validation stricte des URL de retour enregistrées.
 - **`SiteX`** fournit un client partenaire prêt à l’emploi (voir [SiteX/README.md](SiteX/README.md)).
 
+### 7. Intégration Capteurs NDR & Arbres de décision ML (`DARKTRACE-LAB`)
+- **Architecture découplée & lecture seule** :
+  - **AccessGuard** assure l’analyse et la défense *online* (couche Identité / HTTP) ; **DARKTRACE-LAB** reste un projet externe totalement intact analysé en **lecture seule** (aucun fichier créé, modifié ou supprimé dans `DARKTRACE-LAB`).
+  - AccessGuard reste 100 % autonome si `DARKTRACE-LAB` est absent ou non configuré.
+- **Ingestion API sécurisée (*fail-closed*)** :
+  - `POST /api/soc/external-alerts` accepte un tableau JSON brut (format `alerts/incidents.json`) ou un objet enveloppé `{ "source": "...", "incidents": [...] }` avec support des champs ML (`confidence` / `anomaly_score`).
+  - Renvoie HTTP `503` si `ApiKey` est vide, vérifie l’en-tête `X-Sensor-Key` en temps constant (SHA-256 + `CryptographicOperations.FixedTimeEquals`), journalise les refus `401`, déduplique par empreinte SHA-256 et persiste dans la table en ajout seul `ExternalAlerts`.
+- **Connecteur `DarktraceLabConnector` & pont Python ML** :
+  - **Synchronisation (`sync`)** : lit `alerts/incidents.json` en lecture seule (`PORT_SCAN`, `HTTP_FLOOD`).
+  - **Arbres de décision ML (`run-ml`)** : exécute [AccessGuard/Tools/darktrace_ml_bridge.py](AccessGuard/Tools/darktrace_ml_bridge.py) (UTF-8 garanti) sur les modèles `.pkl` détectés (`random_forest_multiclass.pkl` → `ML_RF_PORTSCAN` / `ML_RF_DDOS`, et `isolation_forest_v2.pkl` → `ML_ISOLATION_FOREST` avec gravité calibrée `LOW` / `MEDIUM` / `HIGH` et vraies dates de capture CIC-IDS2017). Les identifiants ML utilisent le suffixe `S<taille>` (ex. `ML-RF-DDOS-S1998`) pour indiquer clairement la taille d’échantillon analysée.
+  - **Import manuel (`import`)** : permet à un `Administrateur` d’importer directement un fichier JSON d’alertes depuis le navigateur.
+- **Corrélation multi-couches bidirectionnelle & Console `/Portal/Audit#sensor-panel`** :
+  - Croise automatiquement par IP source les alertes NDR avec les échecs/blocages d’authentification AccessGuard et **escalade automatiquement la gravité en `critique`** en cas de corrélation.
+  - Intègre les alertes NDR dans la file d’incidents et le triage SOC unifiés (sans gonfler le compteur natif `meta.bruteForceAlerts`), avec badge distinct `Hors ligne (PCAP/CSV)` vs `Corrélé AccessGuard · N échec(s)`.
+  - Distingue explicitement la date d’ingestion AccessGuard de la fenêtre réseau observée (UTC) et affiche les scores ML avec une décimale (ex. `99.7 %`).
+
 ---
 
 ## Démarrage rapide (PowerShell)
@@ -167,6 +184,8 @@ Ouvrez l’URL `https://....trycloudflare.com` affichée dans le terminal depuis
 | `AccessGuard__DataPath` | Déplace le répertoire contenant `accessguard.db` et `keys/`. |
 | `ConnectionStrings__Default` | Chaîne de connexion SQLite personnalisée. |
 | `Bootstrap__Email`, `Bootstrap__Password`, `Bootstrap__Name` | Initialise le premier administrateur par configuration (obligatoire en production si la base est vide ; l’écran `/Portal/Initialize` est désactivé hors développement). |
+| `AccessGuard__ExternalSensors__ApiKey` | Active l’API d’ingestion `POST /api/soc/external-alerts` (en-tête `X-Sensor-Key`). Vide par défaut en production (*fail-closed* HTTP `503`). |
+| `AccessGuard__ExternalSensors__DarktraceLabPath` | Chemin local vers le projet externe `DARKTRACE-LAB` (consulté strictement en lecture seule pour `sync` et `run-ml`). |
 
 ### Sections `appsettings.json` (`AccessGuard:*`)
 ```json
@@ -206,6 +225,14 @@ Ouvrez l’URL `https://....trycloudflare.com` affichée dans le terminal depuis
         "UserIds": [],
         "AllowDevelopmentAccounts": true
       }
+    },
+    "ExternalSensors": {
+      "ApiKey": "",
+      "DefaultSource": "DARKTRACE-LAB",
+      "MaxBatchSize": 100,
+      "CorrelationLookbackHours": 168,
+      "DarktraceLabPath": "",
+      "MlTimeoutSeconds": 30
     }
   }
 }
@@ -222,6 +249,7 @@ Ouvrez l’URL `https://....trycloudflare.com` affichée dans le terminal depuis
 | **Utilisateurs & RBAC** | `GET /api/workspace`, `POST /api/users`, `PUT /api/users/{id}`, `PUT /api/roles` | Authentifié · Policies `users.write`, `roles.assign`, `roles.write` |
 | **Audit & SOC** | `GET /api/audit`, `GET /api/audit/incidents`, `GET /api/audit/incidents/{id}`, `GET /api/audit/incidents/accounts/{id}`, `GET /api/audit/queue`, `POST /api/audit/incidents/{id}/review`, `GET /api/audit/metrics`, `GET /api/audit/export` | Policies `audit.read`, `audit.export`, rôle `Administrateur` pour le triage |
 | **Trafic & Débit** | `GET /api/audit/traffic`, `POST /api/audit/traffic/refresh`, `GET /api/audit/traffic/simulate?hour=0..23` | Policy `audit.read` |
+| **Capteurs NDR & ML** | `POST /api/soc/external-alerts`, `GET /api/soc/external-alerts/summary`, `POST /api/soc/external-alerts/sync`, `POST /api/soc/external-alerts/run-ml`, `POST /api/soc/external-alerts/import` | Ingestion : clé `X-Sensor-Key` (*fail-closed* `503`) · Résumé : `audit.read` · `sync` / `run-ml` / `import` : `Administrateur` + CSRF |
 | **Passerelle SSO** | `GET /connect/authorize`, `POST /connect/password`, `POST /connect/factor`, `POST /connect/exchange` | Anonyme · PKCE SHA-256 · Rate limiter `authentication` |
 
 ---
@@ -242,6 +270,10 @@ dotnet build .\AccessGuard\AccessGuard.csproj
 npm install --prefix tests
 npm test --prefix tests
 npm run test:brute-force --prefix tests
+
+# 4. Tests du connecteur NDR, corrélation multi-couches et démonstration DARKTRACE-LAB
+node .\tests\external-sensor.cjs
+node .\tests\demo-darktrace.cjs
 ```
 *(Sous Windows, Playwright utilise Brave par défaut ou l’exécutable défini via `BROWSER_PATH` ; les rapports sont générés dans `tests/results`.)*
 

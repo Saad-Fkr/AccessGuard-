@@ -40,28 +40,80 @@ public sealed class AuditIncidents(AppDbContext db, IOptions<BruteForceOptions> 
 
     public async Task<Detail?> GetAlertAsync(long id)
     {
-        var alert = await Alerts(db).SingleOrDefaultAsync(e => e.Id == id);
+        var alert = await AllSocAlerts(db).SingleOrDefaultAsync(e => e.Id == id);
         if (alert is null) return null;
+
+        if (alert.Resource == ExternalSensorService.SensorResource)
+        {
+            var ext = await db.ExternalAlerts.AsNoTracking()
+                .SingleOrDefaultAsync(x => x.AuditEventId == alert.Id);
+            var correlatedAttempts = db.AuditEvents.AsNoTracking()
+                .Where(e => e.Resource == AuthResource && e.Ip == alert.Ip);
+            var extDetail = await BuildDetailAsync(Summarize(alert), correlatedAttempts);
+            var externalInfo = ext is null ? null : new ExternalSensorDetail(
+                ext.Source,
+                ext.ExternalIncidentId,
+                ext.Detector,
+                ext.Severity,
+                ext.SourceIp,
+                ext.DestinationIp,
+                AsUtc(ext.FirstSeenUtc),
+                AsUtc(ext.LastSeenUtc),
+                AsUtc(ext.IngestedAtUtc),
+                ext.AlertCount,
+                ext.MaxRequestsPerWindow,
+                ext.MaxDistinctPortsPerWindow,
+                ext.Confidence,
+                ext.Summary);
+            return extDetail with { External = externalInfo };
+        }
 
         var candidates = db.AuditEvents.AsNoTracking().Where(e => e.Id < alert.Id && e.Time <= alert.Time);
         var windowStart = alert.Time.AddSeconds(-settings.WindowSeconds);
+        Detail nativeDetail;
         if (alert.Action == DistributedAlertAction)
         {
             var since = alert.IncidentWindowStart ?? (await LatestAlertAsync(candidates,
                 alert.TargetId, windowStart, distributed: true))?.AddTicks(1) ?? windowStart;
-            return await BuildDetailAsync(Summarize(alert), DistributedFailures(candidates, alert.TargetId, since));
+            nativeDetail = await BuildDetailAsync(Summarize(alert), DistributedFailures(candidates, alert.TargetId, since));
+        }
+        else
+        {
+            var ipSince = alert.IncidentWindowStart;
+            if (ipSince is null)
+            {
+                var previousIpAlert = await LatestAlertAsync(candidates, alert.Ip,
+                    windowStart.AddSeconds(-settings.BlockSeconds), distributed: false);
+                var previousExpiry = previousIpAlert?.AddSeconds(settings.BlockSeconds);
+                ipSince = previousExpiry > windowStart ? previousExpiry.Value : windowStart;
+            }
+            var failures = IpFailures(candidates, alert.Ip, ipSince.Value);
+            nativeDetail = await BuildDetailAsync(Summarize(alert), alert.Action == SprayAlertAction ? SprayFailures(failures) : failures);
         }
 
-        var ipSince = alert.IncidentWindowStart;
-        if (ipSince is null)
+        var matchIps = new HashSet<string>(nativeDetail.Ips, StringComparer.Ordinal);
+        if (!string.IsNullOrEmpty(alert.Ip)) matchIps.Add(alert.Ip);
+        if (matchIps.Count > 0)
         {
-            var previousIpAlert = await LatestAlertAsync(candidates, alert.Ip,
-                windowStart.AddSeconds(-settings.BlockSeconds), distributed: false);
-            var previousExpiry = previousIpAlert?.AddSeconds(settings.BlockSeconds);
-            ipSince = previousExpiry > windowStart ? previousExpiry.Value : windowStart;
+            var matches = await db.ExternalAlerts.AsNoTracking()
+                .Where(x => matchIps.Contains(x.SourceIp))
+                .OrderByDescending(x => x.Id)
+                .Take(10)
+                .Select(x => new CorrelatedExternalAlert(
+                    x.AuditEventId,
+                    x.Source,
+                    x.ExternalIncidentId,
+                    x.Detector,
+                    x.Severity,
+                    x.SourceIp,
+                    x.Summary,
+                    new DateTimeOffset(DateTime.SpecifyKind(x.LastSeenUtc, DateTimeKind.Utc))))
+                .ToArrayAsync();
+            if (matches.Length > 0)
+                nativeDetail = nativeDetail with { CorrelatedExternal = matches };
         }
-        var failures = IpFailures(candidates, alert.Ip, ipSince.Value);
-        return await BuildDetailAsync(Summarize(alert), alert.Action == SprayAlertAction ? SprayFailures(failures) : failures);
+
+        return nativeDetail;
     }
 
     public async Task<Detail?> GetAccountBlockAsync(string id)
@@ -84,6 +136,10 @@ public sealed class AuditIncidents(AppDbContext db, IOptions<BruteForceOptions> 
     internal static IQueryable<AuditEvent> Alerts(AppDbContext db) => db.AuditEvents.AsNoTracking()
         .Where(e => e.Resource == AuthResource && (e.Action == AlertAction || e.Action == DistributedAlertAction || e.Action == SprayAlertAction));
 
+    internal static IQueryable<AuditEvent> AllSocAlerts(AppDbContext db) => db.AuditEvents.AsNoTracking()
+        .Where(e => (e.Resource == AuthResource && (e.Action == AlertAction || e.Action == DistributedAlertAction || e.Action == SprayAlertAction))
+            || e.Resource == ExternalSensorService.SensorResource);
+
     private static Summary Summarize(AuditEvent e) => e.Action == DistributedAlertAction
         ? new(e.Id, DistributedReason, e.Actor, AsUtc(e.Time))
         : new(e.Id, Reason(e.Action), e.Ip, AsUtc(e.Time));
@@ -92,6 +148,7 @@ public sealed class AuditIncidents(AppDbContext db, IOptions<BruteForceOptions> 
     {
         DistributedAlertAction => DistributedReason,
         SprayAlertAction => SprayReason,
+        _ when action.StartsWith(ExternalSensorService.ActionPrefix, StringComparison.Ordinal) => action,
         _ => IpReason
     };
 
@@ -110,6 +167,13 @@ public sealed class AuditIncidents(AppDbContext db, IOptions<BruteForceOptions> 
     public sealed record Overview(DateTimeOffset CheckedAt, ActiveBlock[] Blocks, Summary[] Incidents);
     public sealed record ActiveBlock(string Reason, string Target, DateTimeOffset ExpiresAt, long? IncidentId, string? AccountId);
     public sealed record Summary(long? Id, string Reason, string Target, DateTimeOffset Time);
-    public sealed record Detail(Summary Incident, int Total, string[] Ips, string[] Accounts, Attempt[] Attempts, IncidentWorkflow.Review? Review = null);
+    public sealed record Detail(Summary Incident, int Total, string[] Ips, string[] Accounts, Attempt[] Attempts,
+        IncidentWorkflow.Review? Review = null, ExternalSensorDetail? External = null, CorrelatedExternalAlert[]? CorrelatedExternal = null);
+    public sealed record ExternalSensorDetail(string Source, string ExternalIncidentId, string Detector, string Severity,
+        string SourceIp, string DestinationIp, DateTimeOffset FirstSeenUtc, DateTimeOffset LastSeenUtc,
+        DateTimeOffset IngestedAtUtc, int AlertCount, int? MaxRequestsPerWindow, int? MaxDistinctPortsPerWindow,
+        double? Confidence, string Summary);
+    public sealed record CorrelatedExternalAlert(long AuditEventId, string Source, string ExternalIncidentId,
+        string Detector, string Severity, string SourceIp, string Summary, DateTimeOffset LastSeenUtc);
     public sealed record Attempt(DateTimeOffset Time, string User, string Action, string Resource, string Result, string Ip);
 }
