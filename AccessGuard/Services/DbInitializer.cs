@@ -6,7 +6,10 @@ namespace AccessGuard.Services;
 public static class DbInitializer {
     public static async Task InitializeAsync(IServiceProvider services) {
         using var scope=services.CreateScope();var db=scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        await db.Database.MigrateAsync();
+        if(db.Database.IsNpgsql())
+            await db.Database.EnsureCreatedAsync();
+        else
+            await db.Database.MigrateAsync();
         var roles=scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
         foreach(var role in Permissions.Roles)if(!await roles.RoleExistsAsync(role)) {
             var created=await roles.CreateAsync(new IdentityRole(role));

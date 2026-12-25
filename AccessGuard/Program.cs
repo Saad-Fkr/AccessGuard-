@@ -11,9 +11,19 @@ using System.Threading.RateLimiting;
 var builder=WebApplication.CreateBuilder(args);
 var dataPath=builder.Configuration["AccessGuard:DataPath"]??Path.Combine(builder.Environment.ContentRootPath,"App_Data");
 Directory.CreateDirectory(dataPath);
-builder.Services.AddDbContext<AppDbContext>(o=>o.UseSqlite(builder.Configuration.GetConnectionString("Default")??$"Data Source={Path.Combine(dataPath,"accessguard.db")}"));
-var protection=builder.Services.AddDataProtection().SetApplicationName("AccessGuard").PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataPath,"keys")));
-if(OperatingSystem.IsWindows())protection.ProtectKeysWithDpapi();
+var (usePostgres, connectionString) = DatabaseConfig.Resolve(builder.Configuration, dataPath);
+builder.Services.AddDbContext<AppDbContext>(o =>
+{
+    if (usePostgres) o.UseNpgsql(connectionString);
+    else o.UseSqlite(connectionString);
+});
+var protection = builder.Services.AddDataProtection().SetApplicationName("AccessGuard");
+if (usePostgres) protection.PersistKeysToDbContext<AppDbContext>();
+else
+{
+    protection.PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataPath, "keys")));
+    if (OperatingSystem.IsWindows()) protection.ProtectKeysWithDpapi();
+}
 builder.Services.AddIdentity<AppUser,IdentityRole>(o=>{
     o.User.RequireUniqueEmail=true;o.Password.RequiredLength=12;o.Password.RequireDigit=true;o.Password.RequireUppercase=true;o.Password.RequireLowercase=true;o.Password.RequireNonAlphanumeric=true;
     o.Lockout.DefaultLockoutTimeSpan=TimeSpan.FromMinutes(15);o.Lockout.MaxFailedAccessAttempts=5;o.Lockout.AllowedForNewUsers=true;

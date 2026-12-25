@@ -20,4 +20,4 @@ ENV AccessGuard__DataPath=/data
 EXPOSE 8080
 
 USER $APP_UID
-ENTRYPOINT ["dotnet", "AccessGuard.dll"]
+ENTRYPOINT ["sh", "-c", "ASPNETCORE_URLS=http://+:${PORT:-8080} exec dotnet AccessGuard.dll"]

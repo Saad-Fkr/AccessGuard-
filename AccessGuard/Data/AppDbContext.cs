@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
@@ -54,13 +55,15 @@ public class ExternalAlert {
     public string Summary { get; set; } = "";
     public string DeduplicationKey { get; set; } = "";
 }
-public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbContext<AppUser>(options) {
+public class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbContext<AppUser>(options), IDataProtectionKeyContext {
+    public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<IncidentReview> IncidentReviews => Set<IncidentReview>();
     public DbSet<ExternalAlert> ExternalAlerts => Set<ExternalAlert>();
     protected override void OnModelCreating(ModelBuilder b) {
         base.OnModelCreating(b);
+        if(!Database.IsNpgsql()) b.Ignore<DataProtectionKey>();
         b.Entity<AppUser>().Property(x=>x.FullName).HasMaxLength(80);
         b.Entity<RolePermission>().HasKey(x=>new{x.Role,x.Permission});
         b.Entity<AuditEvent>().HasIndex(x=>x.Time);

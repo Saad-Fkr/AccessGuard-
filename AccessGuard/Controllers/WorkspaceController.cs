@@ -66,8 +66,8 @@ public class WorkspaceController(AppDbContext db,UserManager<AppUser> users,IAut
         var q=db.AuditEvents.AsNoTracking();
         if(!string.IsNullOrWhiteSpace(query)){var raw=query.Trim().ToLowerInvariant();var s=SearchText.Normalize(query);var matchesLoopback="127.0.0.1".Contains(raw)||IpAddressFormatter.ExpandedLoopbackV6.Contains(raw);q=q.Where(e=>e.SearchText.Contains(s)||e.Ip.Contains(raw)||(matchesLoopback&&e.Ip=="::1"));}
         if(result=="unsuccessful")q=q.Where(e=>e.Result!="Succès");else if(!string.IsNullOrEmpty(result))q=q.Where(e=>e.Result==result);
-        if(DateTime.TryParseExact(from,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var start))q=q.Where(e=>e.Time>=start);
-        if(DateTime.TryParseExact(to,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var end)){end=end.AddDays(1);q=q.Where(e=>e.Time<end);}
+        if(DateTime.TryParseExact(from,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal,out var start))q=q.Where(e=>e.Time>=start);
+        if(DateTime.TryParseExact(to,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal,out var end)){end=end.AddDays(1);q=q.Where(e=>e.Time<end);}
         return q;
     }
     [HttpGet("audit"),Authorize(Policy="audit.read")]
