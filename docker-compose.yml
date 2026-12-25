@@ -1,0 +1,35 @@
+services:
+  accessguard:
+    build: .
+    container_name: accessguard
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      AccessGuard__DataPath: /data
+    volumes:
+      - accessguard_data:/data
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: accessguard-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: "${DOMAIN:?Definissez DOMAIN dans .env (ex: 129-151-1-2.sslip.io)}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - accessguard
+
+volumes:
+  accessguard_data:
+  caddy_data:
+  caddy_config:
