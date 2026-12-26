@@ -50,8 +50,13 @@ public class AccountApiController(
         }
 
         var email = me.Email;
+        var excludedResources = new[] { "Utilisateurs", "Rôles", "Audit", "Capteurs NDR" };
         var scopedEvents = db.AuditEvents.AsNoTracking()
-            .Where(e => e.ActorId == me.Id || e.TargetId == me.Id || (email != null && e.Actor == email));
+            .Where(e => !excludedResources.Contains(e.Resource)
+                && !e.Resource.StartsWith("/api/")
+                && (e.ActorId == me.Id
+                    || (e.Resource == BruteForceProtection.AuthResource && (e.TargetId == me.Id || (email != null && e.Actor == email)))
+                    || (e.TargetId == me.Id && email != null && e.Actor == email)));
 
         var since7d = DateTime.UtcNow.AddDays(-7);
         var personalAlerts7d = await scopedEvents.CountAsync(e => e.Result != "Succès" && e.Time >= since7d);
@@ -61,29 +66,21 @@ public class AccountApiController(
             .Select(e => (DateTime?)e.Time)
             .FirstOrDefaultAsync();
         var recentRows = await scopedEvents.OrderByDescending(e => e.Id).Take(15).ToListAsync();
-        var recentActivity = recentRows.Select(e => {
-            var f = IpAddressFormatter.Format(e.Ip);
-            return new {
-                id = e.Id,
-                time = DateTime.SpecifyKind(e.Time, DateTimeKind.Utc),
-                action = e.Action,
-                resource = e.Resource,
-                result = e.Result,
-                ip = e.Ip,
-                ipDisplay = f.Primary,
-                ipDetail = f.Detail
-            };
+        var recentActivity = recentRows.Select(e => new {
+            id = e.Id,
+            time = DateTime.SpecifyKind(e.Time, DateTimeKind.Utc),
+            action = e.Action,
+            resource = e.Resource,
+            result = e.Result
         });
 
-        var currentIp = IpAddressFormatter.Format(audit.ClientIp);
         return Ok(new {
             profile = new { id = me.Id, name = me.FullName, email = me.Email, role, mfa = me.TwoFactorEnabled, recoveryCodesLeft },
             securityScore,
             securityLevel,
             checks,
             currentSession = new {
-                ipDisplay = string.IsNullOrEmpty(currentIp.Primary) ? "—" : currentIp.Primary,
-                ipDetail = currentIp.Detail,
+                status = "Active",
                 scheme = Request.Scheme.ToUpperInvariant(),
                 timeoutMinutes = 30,
                 lastSignInUtc = lastSignIn.HasValue ? DateTime.SpecifyKind(lastSignIn.Value, DateTimeKind.Utc) : (DateTime?)null
