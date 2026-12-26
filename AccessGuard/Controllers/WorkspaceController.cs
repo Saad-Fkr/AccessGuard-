@@ -53,6 +53,25 @@ public class WorkspaceController(AppDbContext db,UserManager<AppUser> users,IAut
         await users.UpdateSecurityStampAsync(u);if(u.Id==users.GetUserId(User))await HttpContext.RequestServices.GetRequiredService<SignInManager<AppUser>>().RefreshSignInAsync(u);
         await audit.WriteAsync("Modification de compte","Utilisateurs",target:u.Id);await tx.CommitAsync();return Ok(new{message="Utilisateur enregistré."});
     }
+    [HttpDelete("users/{id}"),Authorize(Policy="users.write")]
+    public async Task<IActionResult> Delete(string id,[FromQuery]string? version=null){
+        var u=await users.FindByIdAsync(id);if(u==null)return NotFound(new{message="Utilisateur introuvable."});
+        if(!string.IsNullOrWhiteSpace(version)&&u.ConcurrencyStamp!=version)return Conflict(new{message="Ce compte a été modifié. Rechargez la liste."});
+        if(u.Id==users.GetUserId(User))return BadRequest(new{message="Vous ne pouvez pas supprimer votre propre compte."});
+        var current=(await users.GetRolesAsync(u)).FirstOrDefault()??"Employé";
+        if(current=="Administrateur"&&!await Allowed("roles.assign"))return Forbid();
+        await using var tx=await db.Database.BeginTransactionAsync();
+        if(current=="Administrateur"){
+            var admins=await users.GetUsersInRoleAsync("Administrateur");
+            if(!admins.Any(x=>x.Id!=u.Id&&x.IsActive))return BadRequest(new{message="Un administrateur actif doit être conservé."});
+        }
+        var deletedName=u.FullName;var deletedId=u.Id;
+        var result=await users.DeleteAsync(u);
+        if(!result.Succeeded)return BadRequest(new{message=string.Join(" ",result.Errors.Select(x=>x.Description))});
+        await audit.WriteAsync("Suppression de compte","Utilisateurs",target:deletedId);
+        await tx.CommitAsync();
+        return Ok(new{message=$"Compte « {deletedName} » supprimé."});
+    }
     [HttpPut("roles"),Authorize(Policy="roles.write")]
     public async Task<IActionResult> Roles(MatrixRequest r){
         if(r.Matrix?.Length!=3||r.Matrix.Any(x=>x==null||x.Length!=6))return BadRequest(new{message="Matrice invalide."});

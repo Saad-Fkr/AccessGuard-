@@ -6,6 +6,7 @@ public record PasswordRequest([Required,MaxLength(256)]string Password);
 public record SensitiveRequest([Required,MaxLength(256)]string Password,[Required,MaxLength(80)]string Code);
 public record UserRequest([Required,MaxLength(80)]string Name,[Required,EmailAddress,MaxLength(120)]string Email,[Required]string Role,[Required]string Status,[MaxLength(256)]string? Password,[MaxLength(80)]string? Version);
 public record ProfileRequest([Required,MaxLength(80)]string Name,[Required,EmailAddress,MaxLength(120)]string Email,[Required,MaxLength(256)]string Password);
+public record ChangePasswordRequest([Required,MaxLength(256)]string CurrentPassword,[Required,MinLength(12),MaxLength(256)]string NewPassword);
 public record BootstrapRequest([Required,MaxLength(80)]string Name,[Required,EmailAddress,MaxLength(120)]string Email,[Required,MaxLength(256)]string Password);
 public record MatrixRequest(bool[][] Matrix);
 public record IncidentReviewRequest(long Version, [Required,MaxLength(16)] string Status,

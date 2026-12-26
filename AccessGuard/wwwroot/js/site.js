@@ -65,7 +65,94 @@
   const formatTarget = value => (value && !String(value).includes('@') && String(value).includes(':')) ? formatIpHtml(value) : esc(value || '—');
   const formatTargetText = value => (value && !String(value).includes('@') && String(value).includes(':')) ? formatIpText(value) : String(value || '—');
   function auditTable(logs){return `<div class="table-wrap"><table><thead><tr><th>Utilisateur</th><th>Événement</th><th>Ressource</th><th>Date et heure UTC</th><th>Résultat</th><th>Adresse IP</th></tr></thead><tbody>${logs.length?logs.map(l=>`<tr class="audit-row" data-result="${esc(l.result)}"><td><strong>${esc(l.user)}</strong></td><td>${esc(l.action)}</td><td>${esc(l.resource)}</td><td class="timestamp">${date(l.time)}</td><td>${resultBadge(l.result)}</td><td class="mono ip-cell">${formatIpHtml(l.ip,l.ipDisplay,l.ipDetail)}</td></tr>`).join(''):'<tr><td colspan="6" class="empty">Aucun événement ne correspond aux filtres.</td></tr>'}</tbody></table></div>`;}
+  function personalActivityTable(rows){
+    return `<div class="table-wrap"><table><thead><tr><th>Événement</th><th>Ressource</th><th>Date et heure UTC</th><th>Résultat</th><th>Adresse IP</th></tr></thead><tbody>${rows.length?rows.map(l=>`<tr class="audit-row" data-result="${esc(l.result)}"><td><strong>${esc(l.action)}</strong></td><td>${esc(l.resource)}</td><td class="timestamp">${date(l.time)}</td><td>${resultBadge(l.result)}</td><td class="mono ip-cell">${formatIpHtml(l.ip,l.ipDisplay,l.ipDetail)}</td></tr>`).join(''):'<tr><td colspan="5" class="empty">Aucune activité enregistrée sur votre compte.</td></tr>'}</tbody></table></div>`;
+  }
+  async function revokeOtherSessions(button){
+    if(button)button.disabled=true;
+    try{
+      const res=await api('/api/account/sessions/revoke','POST',{});
+      toast(res.message||'Autres sessions déconnectées.');
+      return true;
+    }catch(error){toast(error.message);return false;}
+    finally{if(button)button.disabled=false;}
+  }
+  function personalDashboard(){
+    const me=db.users.find(u=>u.id===db.profile.id)||db.users[0]||{name:db.profile.name,email:db.profile.email,role:db.profile.role||'Employé',mfa:false};
+    const firstName=(me.name||'').trim().split(/\s+/)[0]||'Utilisateur';
+    const cta=me.mfa
+      ? `<a class="button primary" href="/Portal/Account">Gérer mon compte <span aria-hidden="true">↗</span></a>`
+      : `<a class="button primary" href="/Portal/Setup2FA">Activer la 2FA <span aria-hidden="true">↗</span></a>`;
+    content.innerHTML=`<div class="page-heading"><div><p class="section-label">ESPACE PERSONNEL · ACCESSGUARD</p><h1>Bonjour, ${esc(firstName)}</h1><p class="subtitle">Consultez votre niveau de protection, vos applications autorisées et l’activité de votre compte.</p></div>${cta}</div>
+    <dl class="overview-summary" id="personal-kpis">
+      <div><dt>Score de sécurité</dt><dd id="pkpi-score">—<small id="pkpi-level">Analyse en cours…</small></dd></div>
+      <div><dt>Double authentification</dt><dd id="pkpi-mfa">${me.mfa?'Active':'Inactive'}<small id="pkpi-recovery">${me.mfa?'Protection TOTP activée':'Recommandée pour votre compte'}</small></dd></div>
+      <div><dt>Alertes sur mon compte</dt><dd id="pkpi-alerts" class="attention-number">0<small>7 derniers jours</small></dd></div>
+      <div><dt>Applications SSO</dt><dd id="pkpi-apps">0<small>accès autorisés</small></dd></div>
+    </dl>
+    <div class="overview-grid">
+      <section class="panel"><div class="panel-header"><div><h2>Sécurité du compte</h2><p>Actions rapides et état de protection.</p></div><a href="/Portal/Account#password-section" class="text-link">Mot de passe ↗</a></div>
+        <div class="panel-body">
+          <div class="score-head"><span>Niveau de protection</span><strong id="score-readout">—</strong></div>
+          <div class="score-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="score-bar"><i id="score-bar-fill"></i></div>
+          <ul class="score-check-list" id="score-checks"><li class="muted">Chargement des vérifications…</li></ul>
+          <div class="quick-action-list">
+            <a class="quick-action" href="/Portal/Account#password-section"><span><strong>Changer mon mot de passe</strong><small>Mettre à jour votre secret et fermer les autres sessions</small></span><span class="arrow">↗</span></a>
+            <a class="quick-action" href="/Portal/Setup2FA"><span><strong>Double authentification (2FA)</strong><small>${me.mfa?'Gérer Google Authenticator':'Associer une application TOTP'}</small></span><span class="arrow">↗</span></a>
+            <a class="quick-action" href="/Portal/Account"><span><strong>Modifier mon profil</strong><small>Nom complet, e-mail et informations du compte</small></span><span class="arrow">↗</span></a>
+            <button type="button" class="quick-action quick-action-button" id="home-revoke-sessions"><span><strong>Déconnecter les autres appareils</strong><small>Invalide immédiatement les autres sessions ouvertes</small></span><span class="arrow">→</span></button>
+          </div>
+        </div>
+      </section>
+      <div class="personal-side-stack">
+        <section class="panel"><div class="panel-header"><div><h2>Mes applications autorisées</h2><p>Portails partenaires accessibles via SSO PKCE.</p></div>${badge('SSO PKCE','neutral')}</div>
+          <div class="panel-body" id="personal-apps"><p class="muted">Chargement des applications…</p></div>
+        </section>
+        <section class="panel"><div class="panel-header"><div><h2>Session actuelle</h2><p>Contexte de votre connexion active.</p></div>${badge(me.role||'Employé','neutral')}</div>
+          <div class="panel-body"><dl class="session-meta-grid" id="personal-session"><dt>Adresse IP</dt><dd>—</dd><dt>Protocole</dt><dd>—</dd><dt>Expiration</dt><dd>30 min d’inactivité</dd><dt>Dernière connexion</dt><dd>—</dd></dl></div>
+        </section>
+      </div>
+    </div>
+    <section class="panel personal-activity-panel"><div class="panel-header"><div><h2>Mon activité récente</h2><p>Derniers événements de sécurité liés à votre compte (15 max).</p></div><span class="muted" id="personal-activity-count"></span></div>
+      <div id="personal-alert-slot"></div>
+      <div id="personal-activity-table"><p class="panel-body muted">Chargement de votre historique…</p></div>
+    </section>`;
+    document.getElementById('home-revoke-sessions')?.addEventListener('click',async e=>{const ok=await revokeOtherSessions(e.currentTarget);if(ok)loadOverview();});
+    async function loadOverview(){
+      try{
+        const data=await api('/api/account/overview');
+        document.getElementById('pkpi-score').innerHTML=`${data.securityScore}<span>%</span><small>${esc(data.securityLevel)}</small>`;
+        document.getElementById('pkpi-recovery').textContent=data.profile.mfa?`${data.profile.recoveryCodesLeft} code(s) de récupération`:'Activez la 2FA pour +35 %';
+        document.getElementById('pkpi-alerts').innerHTML=`${data.personalAlerts7d}<small>7 derniers jours</small>`;
+        document.getElementById('pkpi-apps').innerHTML=`${data.apps.length}<small>${data.apps.length>1?'accès autorisés':'accès autorisé'}</small>`;
+        document.getElementById('score-readout').textContent=`${data.securityScore} / 100 · ${data.securityLevel}`;
+        const bar=document.getElementById('score-bar'),fill=document.getElementById('score-bar-fill');
+        bar.setAttribute('aria-valuenow',String(data.securityScore));
+        fill.style.width=`${data.securityScore}%`;
+        fill.className=data.securityScore>=85?'is-strong':data.securityScore>=50?'is-medium':'is-weak';
+        document.getElementById('score-checks').innerHTML=data.checks.map(c=>`<li class="${c.passed?'is-met':'is-pending'}"><span class="check-dot" aria-hidden="true">${c.passed?'✓':'!'}</span><div><strong>${esc(c.label)}</strong><small>${esc(c.detail)}</small></div><span class="check-points">+${c.points}</span></li>`).join('');
+        const appsHost=document.getElementById('personal-apps');
+        appsHost.innerHTML=data.apps.length
+          ? `<div class="sso-app-grid">${data.apps.map(a=>`<a class="sso-app-card" href="${esc(a.launchUrl)}" target="_blank" rel="noopener noreferrer"><span class="sso-app-mark" aria-hidden="true">${esc(initials(a.name))}</span><div><strong>${esc(a.name)}</strong><small>${esc(a.protocol)}</small></div><span class="arrow">↗</span></a>`).join('')}</div>`
+          : `<p class="muted sso-empty">Aucune application partenaire n’est encore attribuée à votre compte. Contactez un administrateur si vous devez accéder à un service SSO.</p>`;
+        const sess=data.currentSession;
+        const lastLogin=sess.lastSignInUtc?`${date(sess.lastSignInUtc)} UTC`:'Session initiale';
+        document.getElementById('personal-session').innerHTML=`<dt>Adresse IP</dt><dd class="mono">${formatIpHtml(sess.ipDisplay,sess.ipDisplay,sess.ipDetail)}</dd><dt>Protocole</dt><dd>${esc(sess.scheme)}</dd><dt>Expiration</dt><dd>${sess.timeoutMinutes} min d’inactivité</dd><dt>Dernière connexion</dt><dd>${esc(lastLogin)}</dd>`;
+        const alertSlot=document.getElementById('personal-alert-slot');
+        alertSlot.innerHTML=data.personalAlerts7d>0
+          ? `<div class="personal-alert-banner" role="alert"><strong>${data.personalAlerts7d} événement(s) inhabituel(s)</strong> détecté(s) sur votre compte ces 7 derniers jours. Si vous n’en êtes pas à l’origine, changez votre mot de passe et déconnectez les autres appareils.</div>`
+          : '';
+        document.getElementById('personal-activity-count').textContent=`${data.recentActivity.length} événement(s)`;
+        document.getElementById('personal-activity-table').innerHTML=personalActivityTable(data.recentActivity);
+      }catch(error){
+        const host=document.getElementById('personal-activity-table');
+        if(host)host.innerHTML=`<p class="panel-body form-message" role="alert">${esc(statusMessage(error))}</p>`;
+      }
+    }
+    loadOverview();
+  }
   function dashboard(){
+    if(!can('users.read')&&!can('audit.read')&&!can('roles.write')){personalDashboard();return;}
     const active=db.users.filter(u=>u.status==='Actif'),missing=active.filter(u=>!u.mfa),issues=db.logs.filter(l=>l.result!=='Succès'),coverage=active.length?Math.round((active.length-missing.length)/active.length*100):0;
     content.innerHTML=`<div class="page-heading"><div><p class="section-label">VOTRE ORGANISATION, EN UN REGARD</p><h1>Vue d’ensemble</h1><p class="subtitle">Les identités à suivre. Les accès à comprendre. Les décisions à prendre.</p></div><a class="button primary" href="/Portal/Users">Gérer les utilisateurs <span aria-hidden="true">↗</span></a></div>
     <dl class="overview-summary"><div><dt>Comptes actifs</dt><dd>${active.length}<small>sur ${db.users.length} utilisateurs</small></dd></div><div><dt>Rôles définis</dt><dd>${roles.length}<small>profils de permissions</small></dd></div><div><dt>Couverture 2FA</dt><dd>${coverage}<span>%</span><small>${active.length-missing.length} comptes actifs configurés</small></dd></div><div><dt>Événements à examiner</dt><dd class="attention-number">${issues.length}<small>échecs, blocages et refus</small></dd></div></dl>
@@ -82,10 +169,26 @@
     const params=new URLSearchParams(location.search);
     if(params.get('review')==='mfa'){document.getElementById('mfa-filter').value='missing';document.getElementById('status-filter').value='Actif';}
     if(params.get('status')==='disabled')document.getElementById('status-filter').value='Désactivé';
-    const refresh=()=>{const q=normalizeQuery(document.getElementById('user-search').value),r=document.getElementById('role-filter').value,s=document.getElementById('status-filter').value;const found=db.users.filter(u=>normalizeQuery(u.name+' '+u.email).includes(q)&&(!r||u.role===r)&&(!s||u.status===s)&&(document.getElementById('mfa-filter').value!=='missing'||!u.mfa));document.getElementById('user-count').textContent=`${found.length} utilisateur(s)`;document.getElementById('user-rows').innerHTML=found.length?found.map(u=>`<tr><td>${person(u)}</td><td>${badge(u.role,'neutral')}</td><td>${badge(u.status,u.status==='Actif'?'success':'danger')}</td><td>${badge(u.mfa?'Activée':'Non activée',u.mfa?'success':'warning')}</td><td><button class="table-action" data-edit="${esc(u.id)}" ${can('users.write')?'':'hidden'} aria-label="Modifier ${esc(u.name)}">Modifier</button></td></tr>`).join(''):'<tr><td colspan="5" class="empty">Aucun utilisateur trouvé.</td></tr>';};
-    ['user-search','role-filter','status-filter','mfa-filter'].forEach(id=>document.getElementById(id).addEventListener('input',refresh));document.getElementById('clear-users').onclick=()=>{for(const id of ['user-search','role-filter','status-filter','mfa-filter'])document.getElementById(id).value='';history.replaceState(null,'',location.pathname);refresh();};document.getElementById('add-user').onclick=()=>openUser();document.getElementById('user-rows').onclick=e=>{const b=e.target.closest('[data-edit]');if(b)openUser(db.users.find(u=>u.id===b.dataset.edit));};refresh();
+    const refresh=()=>{const q=normalizeQuery(document.getElementById('user-search').value),r=document.getElementById('role-filter').value,s=document.getElementById('status-filter').value;const found=db.users.filter(u=>normalizeQuery(u.name+' '+u.email).includes(q)&&(!r||u.role===r)&&(!s||u.status===s)&&(document.getElementById('mfa-filter').value!=='missing'||!u.mfa));document.getElementById('user-count').textContent=`${found.length} utilisateur(s)`;document.getElementById('user-rows').innerHTML=found.length?found.map(u=>{const canDelete=can('users.write')&&u.id!==db.profile.id&&(u.role!=='Administrateur'||can('roles.assign'));return `<tr><td>${person(u)}</td><td>${badge(u.role,'neutral')}</td><td>${badge(u.status,u.status==='Actif'?'success':'danger')}</td><td>${badge(u.mfa?'Activée':'Non activée',u.mfa?'success':'warning')}</td><td><div class="table-actions"><button class="table-action" data-edit="${esc(u.id)}" ${can('users.write')?'':'hidden'} aria-label="Modifier ${esc(u.name)}">Modifier</button><button class="table-action danger-action" data-delete="${esc(u.id)}" ${canDelete?'':'hidden'} aria-label="Supprimer ${esc(u.name)}">Supprimer</button></div></td></tr>`;}).join(''):'<tr><td colspan="5" class="empty">Aucun utilisateur trouvé.</td></tr>';};
+    ['user-search','role-filter','status-filter','mfa-filter'].forEach(id=>document.getElementById(id).addEventListener('input',refresh));document.getElementById('clear-users').onclick=()=>{for(const id of ['user-search','role-filter','status-filter','mfa-filter'])document.getElementById(id).value='';history.replaceState(null,'',location.pathname);refresh();};document.getElementById('add-user').onclick=()=>openUser();document.getElementById('user-rows').onclick=e=>{const editBtn=e.target.closest('[data-edit]');if(editBtn){openUser(db.users.find(u=>u.id===editBtn.dataset.edit));return;}const delBtn=e.target.closest('[data-delete]');if(delBtn)openDeleteUser(db.users.find(u=>u.id===delBtn.dataset.delete));};refresh();
   }
   const dialog=document.getElementById('user-dialog'), form=document.getElementById('user-form');
+  const deleteDialog=document.getElementById('delete-user-dialog');
+  let userToDelete=null;
+  function openDeleteUser(u){if(!u||!deleteDialog)return;userToDelete=u;document.getElementById('delete-user-summary').innerHTML=`Êtes-vous sûr de vouloir supprimer le compte <strong>${esc(u.name)}</strong> (${esc(u.email)} · ${esc(u.role)}) ?`;document.getElementById('delete-form-error').textContent='';deleteDialog.showModal();}
+  if(deleteDialog){
+    ['close-delete-dialog','cancel-delete-dialog'].forEach(id=>document.getElementById(id).onclick=()=>{userToDelete=null;deleteDialog.close();});
+    document.getElementById('confirm-delete-user').onclick=async e=>{
+      if(!userToDelete)return;
+      const btn=e.currentTarget;btn.disabled=true;
+      document.getElementById('delete-form-error').textContent='';
+      try{
+        const res=await api(`/api/users/${encodeURIComponent(userToDelete.id)}?version=${encodeURIComponent(userToDelete.version||'')}`,'DELETE');
+        userToDelete=null;await reload();deleteDialog.close();users();applyPermissions();toast(res.message||'Utilisateur supprimé.');
+      }catch(error){document.getElementById('delete-form-error').textContent=error.message;}
+      finally{btn.disabled=false;}
+    };
+  }
   function openUser(u){form.reset();form.elements.id.value=u?.id||'';form.elements.name.value=u?.name||'';form.elements.email.value=u?.email||'';form.elements.role.value=u?.role||'Employé';form.elements.status.value=u?.status||'Actif';form.elements.password.value='';form.elements.password.required=!u;document.getElementById('initial-password-label').hidden=!!u;form.elements.role.disabled=!can('roles.assign');document.getElementById('dialog-title').textContent=u?'Modifier un utilisateur':'Ajouter un utilisateur';document.getElementById('form-error').textContent='';dialog.showModal();form.elements.name.focus();}
   ['close-dialog','cancel-dialog'].forEach(id=>document.getElementById(id).onclick=()=>dialog.close());
   form.onsubmit=async e=>{e.preventDefault();const id=form.elements.id.value;const data={name:form.elements.name.value.trim().replace(/\s+/g,' '),email:form.elements.email.value.trim().toLowerCase(),role:form.elements.role.value,status:form.elements.status.value,password:form.elements.password.value||null,version:id?db.users.find(u=>u.id===id)?.version:null};const submit=form.querySelector('[type=submit]');submit.disabled=true;try{await api(id?'/api/users/'+encodeURIComponent(id):'/api/users',id?'PUT':'POST',data);await reload();dialog.close();users();applyPermissions();toast('Utilisateur enregistré.');}catch(error){document.getElementById('form-error').textContent=error.message;}finally{submit.disabled=false;}};
@@ -614,9 +717,52 @@
     loadSecurityOverview();
     refresh();
   }
-  function account(){content.innerHTML=heading('Mon compte','Votre profil et les options de sécurité du compte.')+`<div class="account-grid"><section class="panel"><div class="panel-header"><h2>Informations personnelles</h2>${badge('Compte Identity','neutral')}</div><div class="panel-body"><span class="avatar large-avatar">${esc(initials(db.profile.name))}</span><form id="profile-form" class="profile-form"><label>Nom complet<input name="name" required maxlength="80" value="${esc(db.profile.name)}"></label><label>E-mail<input name="email" type="email" required maxlength="120" value="${esc(db.profile.email)}"></label><label>Rôle<input value="${esc(db.profile.role||'Employé')}" readonly></label><label>Mot de passe actuel<input name="password" type="password" required autocomplete="current-password"></label><p id="profile-error" class="form-message" role="alert"></p><button class="button primary">Enregistrer le profil</button><button type="button" id="logout" class="button secondary">Se déconnecter</button></form></div></section><section class="panel"><div class="panel-header"><h2>Authentification à deux facteurs</h2>${badge(db.users[0].mfa?'Activée · Identity':'Désactivée · Identity',db.users[0].mfa?'success':'warning')}</div><div class="panel-body"><h2>Un second niveau de vérification</h2><p class="muted">Associez Google Authenticator pour sécuriser votre connexion.</p><div class="security-note">Le second facteur est vérifié par Identity sur le serveur. Conservez vos codes de récupération.</div><a href="/Portal/Setup2FA" class="button primary">Configurer Google Authenticator ↗</a><p class="notice-text">QR code et vérification TOTP côté serveur.</p><a href="/Portal/Login" class="text-link">Tester la connexion →</a></div></section></div>`;
-    document.getElementById('profile-form').onsubmit=async e=>{e.preventDefault();const f=e.target;try{await api('/api/account/profile','POST',{name:f.elements.name.value.trim(),email:f.elements.email.value.trim(),password:f.elements.password.value});await reload();account();toast('Profil enregistré.');}catch(error){document.getElementById('profile-error').textContent=error.message;}};
+  function account(){
+    const me=db.users.find(u=>u.id===db.profile.id)||db.users[0]||{mfa:false};
+    content.innerHTML=heading('Mon compte','Votre profil, votre mot de passe et la sécurité de vos sessions.')
+    +`<div class="account-grid">
+      <section class="panel"><div class="panel-header"><h2>Informations personnelles</h2>${badge(db.profile.role||'Employé','neutral')}</div><div class="panel-body"><span class="avatar large-avatar">${esc(initials(db.profile.name))}</span><form id="profile-form" class="profile-form"><label>Nom complet<input name="name" required maxlength="80" value="${esc(db.profile.name)}"></label><label>E-mail<input name="email" type="email" required maxlength="120" value="${esc(db.profile.email)}"></label><label>Rôle<input value="${esc(db.profile.role||'Employé')}" readonly></label><label>Mot de passe actuel<input name="password" type="password" required autocomplete="current-password"></label><p id="profile-error" class="form-message" role="alert"></p><div class="form-actions"><button class="button primary">Enregistrer le profil</button><button type="button" id="logout" class="button secondary">Se déconnecter</button></div></form></div></section>
+      <section class="panel" id="password-section"><div class="panel-header"><h2>Mot de passe</h2>${badge('Sécurité','neutral')}</div><div class="panel-body"><p class="muted">Choisissez un mot de passe robuste d’au moins 12 caractères. Vos autres sessions ouvertes seront automatiquement déconnectées.</p><form id="password-form" class="profile-form"><label>Mot de passe actuel<div class="password-field"><input id="current-password" name="currentPassword" type="password" required autocomplete="current-password"><button type="button" class="pw-toggle" data-toggle-pw="current-password">Voir</button></div></label><label>Nouveau mot de passe<div class="password-field"><input id="new-password" name="newPassword" type="password" required minlength="12" maxlength="256" autocomplete="new-password"><button type="button" class="pw-toggle" data-toggle-pw="new-password">Voir</button></div></label><ul class="pw-checklist" id="pw-checklist" aria-live="polite"><li data-rule="length">12 caractères min.</li><li data-rule="upper">1 majuscule</li><li data-rule="lower">1 minuscule</li><li data-rule="digit">1 chiffre</li><li data-rule="special">1 caractère spécial</li></ul><label>Confirmer le nouveau mot de passe<div class="password-field"><input id="confirm-password" name="confirmPassword" type="password" required minlength="12" maxlength="256" autocomplete="new-password"><button type="button" class="pw-toggle" data-toggle-pw="confirm-password">Voir</button></div></label><p id="password-error" class="form-message" role="alert"></p><button class="button primary" type="submit">Mettre à jour le mot de passe</button></form></div></section>
+      <section class="panel"><div class="panel-header"><h2>Authentification à deux facteurs</h2>${badge(me.mfa?'Activée · Identity':'Désactivée · Identity',me.mfa?'success':'warning')}</div><div class="panel-body"><h2>Un second niveau de vérification</h2><p class="muted">Associez Google Authenticator pour sécuriser votre connexion.</p><div class="security-note"><span class="status-dot"></span><p id="account-mfa-detail">Le second facteur est vérifié par Identity sur le serveur. Conservez vos codes de récupération.</p></div><a href="/Portal/Setup2FA" class="button primary">${me.mfa?'Gérer la 2FA ↗':'Configurer Google Authenticator ↗'}</a><p class="notice-text">QR code et vérification TOTP côté serveur.</p></div></section>
+      <section class="panel"><div class="panel-header"><h2>Sessions &amp; appareils</h2>${badge('Session active','success')}</div><div class="panel-body"><dl class="session-meta-grid" id="account-session-meta"><dt>Adresse IP</dt><dd>—</dd><dt>Protocole</dt><dd>—</dd><dt>Expiration</dt><dd>30 min d’inactivité</dd><dt>Dernière connexion</dt><dd>—</dd></dl><p class="muted session-hint">Si vous avez utilisé un ordinateur partagé ou doutez d’une connexion, révoquez immédiatement vos autres sessions.</p><button type="button" id="revoke-sessions" class="button secondary">Déconnecter les autres appareils</button></div></section>
+    </div>`;
+    document.querySelectorAll('[data-toggle-pw]').forEach(btn=>btn.onclick=()=>{
+      const input=document.getElementById(btn.dataset.togglePw);
+      if(!input)return;
+      input.type=input.type==='password'?'text':'password';
+      btn.textContent=input.type==='password'?'Voir':'Masquer';
+    });
+    const newPwInput=document.getElementById('new-password'),checklist=document.getElementById('pw-checklist');
+    const updateChecklist=()=>{
+      const v=newPwInput.value;
+      const rules={length:v.length>=12,upper:/[A-Z]/.test(v),lower:/[a-z]/.test(v),digit:/[0-9]/.test(v),special:/[^A-Za-z0-9]/.test(v)};
+      checklist.querySelectorAll('[data-rule]').forEach(li=>li.classList.toggle('is-met',!!rules[li.dataset.rule]));
+    };
+    newPwInput.addEventListener('input',updateChecklist);
+    document.getElementById('profile-form').onsubmit=async e=>{e.preventDefault();const f=e.target;document.getElementById('profile-error').textContent='';try{await api('/api/account/profile','POST',{name:f.elements.name.value.trim(),email:f.elements.email.value.trim(),password:f.elements.password.value});await reload();account();toast('Profil enregistré.');}catch(error){document.getElementById('profile-error').textContent=error.message;}};
+    document.getElementById('password-form').onsubmit=async e=>{
+      e.preventDefault();
+      const f=e.target,err=document.getElementById('password-error'),submit=f.querySelector('[type=submit]');
+      err.textContent='';
+      const cur=f.elements.currentPassword.value,nw=f.elements.newPassword.value,cf=f.elements.confirmPassword.value;
+      if(nw!==cf){err.textContent='Les deux nouveaux mots de passe ne correspondent pas.';return;}
+      if(cur===nw){err.textContent='Le nouveau mot de passe doit être différent de l’actuel.';return;}
+      submit.disabled=true;
+      try{
+        const res=await api('/api/account/password','POST',{currentPassword:cur,newPassword:nw});
+        f.reset();updateChecklist();toast(res.message||'Mot de passe mis à jour.');
+      }catch(error){err.textContent=error.message;}
+      finally{submit.disabled=false;}
+    };
+    document.getElementById('revoke-sessions').onclick=e=>revokeOtherSessions(e.currentTarget);
     document.getElementById('logout').onclick=async()=>{try{await api('/api/auth/logout','POST',{});location.assign('/Portal/Login');}catch(error){toast(error.message);}};
+    api('/api/account/overview').then(data=>{
+      const sess=data.currentSession;
+      const meta=document.getElementById('account-session-meta');
+      if(meta)meta.innerHTML=`<dt>Adresse IP</dt><dd class="mono">${formatIpHtml(sess.ipDisplay,sess.ipDisplay,sess.ipDetail)}</dd><dt>Protocole</dt><dd>${esc(sess.scheme)}</dd><dt>Expiration</dt><dd>${sess.timeoutMinutes} min d’inactivité</dd><dt>Dernière connexion</dt><dd>${esc(sess.lastSignInUtc?date(sess.lastSignInUtc)+' UTC':'Session initiale')}</dd>`;
+      const mfaDetail=document.getElementById('account-mfa-detail');
+      if(mfaDetail&&data.profile.mfa)mfaDetail.textContent=`Google Authenticator est actif. Il vous reste ${data.profile.recoveryCodesLeft} code(s) de récupération à usage unique.`;
+    }).catch(()=>{});
   }
   function login(){
     const loginForm=document.getElementById('login-form'),code=document.getElementById('login-code');let challenge=false;
@@ -641,6 +787,7 @@
     document.querySelectorAll('[data-dock-id]').forEach(a=>{const p=routes[a.dataset.dockId];a.hidden=!!p&&!can(p);});
     const add=document.getElementById('add-user');if(add&&!can('users.write'))add.hidden=true;
     document.querySelectorAll('[data-edit]').forEach(b=>b.hidden=!can('users.write'));
+    document.querySelectorAll('[data-delete]').forEach(b=>{const u=db.users.find(x=>x.id===b.dataset.delete);b.hidden=!can('users.write')||!u||u.id===db.profile.id||(u.role==='Administrateur'&&!can('roles.assign'));});
     const exportButton=document.getElementById('export-audit');if(exportButton)exportButton.hidden=!can('audit.export');
     if(page==='dashboard'){if(!can('users.read'))document.querySelectorAll('a[href*="/Portal/Users"]').forEach(a=>a.hidden=true);if(!can('audit.read'))document.querySelectorAll('a[href*="/Portal/Audit"]').forEach(a=>a.hidden=true);if(!can('roles.write'))document.querySelectorAll('a[href*="/Portal/Roles"]').forEach(a=>a.hidden=true);if(!can('roles.write')){const band=document.querySelector('.review-band');if(band)band.hidden=true;}if(can('users.read')&&!can('users.write')){const action=document.querySelector('.page-heading a[href="/Portal/Users"]');if(action)action.textContent='Consulter les utilisateurs';}}
   }
