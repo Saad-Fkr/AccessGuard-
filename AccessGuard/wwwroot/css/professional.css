@@ -52,7 +52,7 @@
 
 .command-result small{color:#486575}
 
-[hidden]{display:none!important}.bootstrap-card{max-width:500px;margin:35px auto;padding:30px}.bootstrap-card h1{font-size:28px}.bootstrap-card .button{margin-top:16px}button:disabled{opacity:.65;cursor:wait}.permission-table input:disabled{cursor:default;opacity:.65}#qr-placeholder{display:grid;place-items:center;min-height:210px;min-width:210px;font-size:12px;text-align:center;color:#536674}#recovery-codes{margin-top:20px;padding:17px;background:#f3f7f9;border:1px solid #c5d7e2;border-radius:8px}#recovery-codes h2{font-size:14px}#recovery-codes p{font-size:11px}#recovery-codes pre{font:12px/1.8 'Plex Mono',monospace}.disable-2fa{margin-top:20px}#use-recovery{display:inline;width:18px;min-height:18px;margin-right:8px;vertical-align:middle}
+[hidden]{display:none!important}.bootstrap-card{max-width:500px;margin:35px auto;padding:30px}.bootstrap-card h1{font-size:28px}.bootstrap-card .button{margin-top:16px}button:disabled{opacity:.65;cursor:not-allowed}.permission-table input:disabled{cursor:default;opacity:.65}#qr-placeholder{display:grid;place-items:center;min-height:210px;min-width:210px;font-size:12px;text-align:center;color:#536674}#recovery-codes{margin-top:20px;padding:17px;background:#f3f7f9;border:1px solid #c5d7e2;border-radius:8px}#recovery-codes h2{font-size:14px}#recovery-codes p{font-size:11px}#recovery-codes pre{font:12px/1.8 'Plex Mono',monospace}.disable-2fa{margin-top:20px}#use-recovery{display:inline;width:18px;min-height:18px;margin-right:8px;vertical-align:middle}
 
 /* Incident overview and evidence. */
 #incident-panel,#incident-panel h3+div{margin-bottom:16px}

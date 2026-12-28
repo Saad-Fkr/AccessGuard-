@@ -19,7 +19,7 @@ public sealed class DarktraceLabConnector(
 
     public ExternalSensorService.DarktraceLabStatus GetStatus()
     {
-        var root = settings.DarktraceLabPath?.Trim() ?? "";
+        var root = ResolveLabRoot();
         if (root.Length == 0)
             return new(false, false, false, null, false, []);
 
@@ -45,16 +45,16 @@ public sealed class DarktraceLabConnector(
         var hasMlModel = models.Any(m =>
             string.Equals(m, "random_forest_multiclass.pkl", StringComparison.OrdinalIgnoreCase)
             || string.Equals(m, "isolation_forest_v2.pkl", StringComparison.OrdinalIgnoreCase));
-        var pythonExe = Path.Combine(root, ".venv", "Scripts", "python.exe");
+        var pythonExe = ResolvePythonExecutable(root);
         var bridgeScript = ResolveBridgeScriptPath();
-        var mlReady = hasMlModel && File.Exists(pythonExe) && bridgeScript is not null;
+        var mlReady = hasMlModel && pythonExe is not null && bridgeScript is not null;
 
         return new(true, true, incidentsFound, modifiedUtc, mlReady, models);
     }
 
     public async Task<SyncOutcome> SyncIncidentsAsync(CancellationToken ct = default)
     {
-        var root = settings.DarktraceLabPath?.Trim() ?? "";
+        var root = ResolveLabRoot();
         if (root.Length == 0)
             return new(false, 400, "Le chemin AccessGuard:ExternalSensors:DarktraceLabPath n’est pas configuré.", null);
 
@@ -90,12 +90,12 @@ public sealed class DarktraceLabConnector(
 
     public async Task<MlRunOutcome> RunMlAnalysisAsync(int sampleSize = 2000, CancellationToken ct = default)
     {
-        var root = settings.DarktraceLabPath?.Trim() ?? "";
+        var root = ResolveLabRoot();
         var status = GetStatus();
         if (!status.MlReady)
             return new(false, 503, "Le pont ML (modèles .pkl + environnement Python DARKTRACE-LAB) n’est pas disponible.", [], 0, null);
 
-        var pythonExe = Path.Combine(root, ".venv", "Scripts", "python.exe");
+        var pythonExe = ResolvePythonExecutable(root)!;
         var bridgeScript = ResolveBridgeScriptPath()!;
         var clampedSample = Math.Clamp(sampleSize, 200, 10000);
 
@@ -118,6 +118,9 @@ public sealed class DarktraceLabConnector(
         startInfo.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
         startInfo.Environment["PYTHONUTF8"] = "1";
         startInfo.Environment["PYTHONIOENCODING"] = "utf-8";
+        startInfo.Environment["OMP_NUM_THREADS"] = "1";
+        startInfo.Environment["OPENBLAS_NUM_THREADS"] = "1";
+        startInfo.Environment["MKL_NUM_THREADS"] = "1";
 
         using var process = new Process { StartInfo = startInfo };
         try
@@ -193,6 +196,34 @@ public sealed class DarktraceLabConnector(
                 analyzedFlows,
                 result);
         }
+    }
+
+    private string ResolveLabRoot()
+    {
+        var configured = settings.DarktraceLabPath?.Trim() ?? "";
+        if (configured.Length > 0)
+            return configured;
+
+        var candidates = new[]
+        {
+            Path.Combine(env.ContentRootPath, "DarktraceBundle"),
+            Path.Combine(AppContext.BaseDirectory, "DarktraceBundle")
+        };
+        return candidates.FirstOrDefault(Directory.Exists) ?? "";
+    }
+
+    private static string? ResolvePythonExecutable(string root)
+    {
+        var envPython = Environment.GetEnvironmentVariable("ACCESSGUARD_ML_PYTHON")?.Trim();
+        var candidates = new[]
+        {
+            Path.Combine(root, ".venv", "Scripts", "python.exe"),
+            Path.Combine(root, ".venv", "bin", "python"),
+            string.IsNullOrWhiteSpace(envPython) ? null : envPython,
+            "/opt/ml-venv/bin/python",
+            "/usr/bin/python3"
+        };
+        return candidates.FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && File.Exists(path));
     }
 
     private string? ResolveBridgeScriptPath()

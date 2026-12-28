@@ -1,0 +1,28 @@
+[
+    {
+        "incident_id": "INC-0001",
+        "detector": "PORT_SCAN",
+        "severity": "HIGH",
+        "source_ip": "172.16.0.1",
+        "destination_ip": "192.168.10.50",
+        "first_seen": "2017-07-07T17:51:45.453880+00:00",
+        "last_seen": "2017-07-07T17:51:45.453880+00:00",
+        "alert_count": 1,
+        "max_requests_per_window": null,
+        "max_distinct_ports_per_window": 20,
+        "status": "OPEN"
+    },
+    {
+        "incident_id": "INC-0002",
+        "detector": "HTTP_FLOOD",
+        "severity": "HIGH",
+        "source_ip": "172.16.0.1",
+        "destination_ip": "192.168.10.50",
+        "first_seen": "2017-07-07T18:57:20.508096+00:00",
+        "last_seen": "2017-07-07T19:15:26.517967+00:00",
+        "alert_count": 19,
+        "max_requests_per_window": 5041,
+        "max_distinct_ports_per_window": null,
+        "status": "OPEN"
+    }
+]
