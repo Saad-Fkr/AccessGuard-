@@ -371,8 +371,6 @@
 
     const isAdmin = db.profile?.role === 'Administrateur';
     if(isAdmin){
-      if(syncButton)syncButton.hidden = false;
-      if(mlButton)mlButton.hidden = false;
       if(importButton)importButton.hidden = false;
     }
 
@@ -408,11 +406,14 @@
         }
 
         if(isAdmin){
+          const hasLocalLab = !!lab?.configured;
           if(syncButton){
+            syncButton.hidden = !hasLocalLab;
             syncButton.disabled = !lab?.incidentsFileFound;
             syncButton.title = lab?.incidentsFileFound ? 'Lire alerts/incidents.json en lecture seule' : 'Fichier alerts/incidents.json introuvable';
           }
           if(mlButton){
+            mlButton.hidden = !hasLocalLab;
             mlButton.disabled = !lab?.mlReady;
             mlButton.title = lab?.mlReady ? 'Exécuter RandomForest et IsolationForest en lecture seule' : 'Modèles .pkl ou environnement Python introuvables';
           }
